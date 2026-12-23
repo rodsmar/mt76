@@ -280,6 +280,53 @@ static const struct file_operations fops_vow_quantum = {
 	.llseek = default_llseek,
 };
 
+/* Smart Carrier Sense: write 0/1 to disable/enable, read the last load report
+ * sent to the firmware.
+ */
+static ssize_t
+mt7915_scs_set(struct file *file, const char __user *user_buf,
+	       size_t count, loff_t *ppos)
+{
+	struct mt7915_phy *phy = file->private_data;
+	struct mt7915_dev *dev = phy->dev;
+	bool enable;
+	int ret;
+
+	ret = kstrtobool_from_user(user_buf, count, &enable);
+	if (ret)
+		return ret;
+
+	mutex_lock(&dev->mt76.mutex);
+	ret = mt7915_mcu_scs_enable(phy, enable);
+	mutex_unlock(&dev->mt76.mutex);
+
+	return ret ? ret : count;
+}
+
+static ssize_t
+mt7915_scs_get(struct file *file, char __user *user_buf,
+	       size_t count, loff_t *ppos)
+{
+	struct mt7915_phy *phy = file->private_data;
+	char buf[128];
+	int len;
+
+	len = scnprintf(buf, sizeof(buf),
+			"enabled: %d\nactive_sta: %u\netput: %u\nrx_only: %d\nmin_rssi: %d\n",
+			phy->scs_enabled, phy->scs_last.active_sta,
+			phy->scs_last.etput, phy->scs_last.rx_only,
+			phy->scs_last.min_rssi);
+
+	return simple_read_from_buffer(user_buf, count, ppos, buf, len);
+}
+
+static const struct file_operations fops_scs = {
+	.write = mt7915_scs_set,
+	.read = mt7915_scs_get,
+	.open = simple_open,
+	.llseek = default_llseek,
+};
+
 #ifdef CONFIG_NET_MEDIATEK_SOC_WED
 /* counters of net_fill_forward_path() outcomes: zero everywhere means mac80211
  * never asked, i.e. no flow offload rule or 802.3 encap offload is disabled.
@@ -1371,6 +1418,7 @@ int mt7915_init_debugfs(struct mt7915_phy *phy)
 		debugfs_create_file("vow_atf", 0600, dir, dev, &fops_vow_atf);
 		debugfs_create_file("vow_quantum", 0600, dir, dev,
 				    &fops_vow_quantum);
+		debugfs_create_file("scs", 0600, dir, phy, &fops_scs);
 	}
 #ifdef CONFIG_NET_MEDIATEK_SOC_WED
 	if (mtk_wed_device_active(&dev->mt76.mmio.wed))

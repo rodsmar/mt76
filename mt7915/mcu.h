@@ -577,3 +577,11 @@ enum {
 					 sizeof(struct bss_info_ext_bss))
 
 #endif
+
+/* Smart Carrier Sense (firmware offloaded), MCU_UNI_CMD_SCS TLV tags */
+enum {
+	UNI_SCS_SEND_DATA,
+	UNI_SCS_GET_GLO_ADDR,
+	UNI_SCS_SET_PD_THR_RANGE,
+	UNI_SCS_ENABLE,
+};
