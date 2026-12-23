@@ -39,6 +39,16 @@ static bool sr_scene_detect = true;
 module_param(sr_scene_detect, bool, 0644);
 MODULE_PARM_DESC(sr_scene_detect, "Enable firmware scene detection algorithm");
 
+static bool muru_ul_ofdma = true;
+module_param(muru_ul_ofdma, bool, 0644);
+MODULE_PARM_DESC(muru_ul_ofdma,
+		 "Enable UL OFDMA and per-BSS MU-RU DL/UL control (not on mt7915)");
+
+static bool red_always = true;
+module_param(red_always, bool, 0644);
+MODULE_PARM_DESC(red_always,
+		 "Enable firmware RED (early drop) even when WED is not active");
+
 static u8
 mt7915_mcu_get_sta_nss(u16 mcs_map)
 {
@@ -1030,6 +1040,8 @@ mt7915_mcu_sta_muru_tlv(struct mt7915_dev *dev, struct sk_buff *skb,
 	if (!is_mt7915(&dev->mt76))
 		muru->cfg.mimo_ul_en = true;
 	muru->cfg.ofdma_dl_en = true;
+	if (muru_ul_ofdma && !is_mt7915(&dev->mt76))
+		muru->cfg.ofdma_ul_en = true;
 
 	if (sta->deflink.vht_cap.vht_supported)
 		muru->mimo_dl.vht_mu_bfee =
@@ -2490,6 +2502,40 @@ int mt7915_mcu_set_muru_ctrl(struct mt7915_dev *dev, u32 cmd, u32 val)
 				 sizeof(req), false);
 }
 
+/* Per-BSS gate for DL/UL OFDMA and DL/UL MU-MIMO, as done by the vendor
+ * driver. Without it the firmware keeps its built-in default.
+ */
+int mt7915_mcu_set_muru_dlul(struct mt7915_dev *dev, struct mt7915_vif *mvif)
+{
+	struct {
+		__le32 cmd;
+		u8 sel;
+		u8 idx;
+		u8 upd_list;
+		u8 val;
+	} __packed req = {
+		.cmd = cpu_to_le32(MURU_SET_DLUL_EN),
+		.sel = MURU_SET_DLUL_BY_BSS,
+		.idx = mvif->mt76.idx,
+		.upd_list = BIT(MURU_CFG_DL_OFDMA_BIT) |
+			    BIT(MURU_CFG_UL_OFDMA_BIT) |
+			    BIT(MURU_CFG_DL_MIMO_BIT) |
+			    BIT(MURU_CFG_UL_MIMO_BIT),
+	};
+
+	if (!muru_ul_ofdma || is_mt7915(&dev->mt76))
+		return 0;
+
+	req.val = BIT(MURU_CFG_DL_OFDMA_BIT) |
+		  BIT(MURU_CFG_UL_OFDMA_BIT) |
+		  BIT(MURU_CFG_UL_MIMO_BIT);
+	if (mvif->cap.he_mu_ebfer || mvif->cap.vht_mu_ebfer)
+		req.val |= BIT(MURU_CFG_DL_MIMO_BIT);
+
+	return mt76_mcu_send_msg(&dev->mt76, MCU_EXT_CMD(MURU_CTRL), &req,
+				 sizeof(req), false);
+}
+
 static int
 mt7915_mcu_init_rx_airtime(struct mt7915_dev *dev)
 {
@@ -2640,7 +2686,8 @@ int mt7915_mcu_init_firmware(struct mt7915_dev *dev)
 	if (ret)
 		return ret;
 
-	return mt7915_mcu_set_red(dev, mtk_wed_device_active(&dev->mt76.mmio.wed));
+	return mt7915_mcu_set_red(dev, red_always ||
+				  mtk_wed_device_active(&dev->mt76.mmio.wed));
 }
 
 int mt7915_mcu_init(struct mt7915_dev *dev)
@@ -3914,10 +3961,8 @@ int mt7915_mcu_set_vow_drr_ctrl(struct mt7915_dev *dev, struct mt7915_sta *msta,
 						      VOW_MAX_DEFICIT_OFF);
 		break;
 	case VOW_DRR_CTRL_AIRTIME_QUANTUM_ALL: {
-		static const u8 quantum[VOW_DRR_QUANTUM_NUM] = VOW_DRR_QUANTUM_TABLE;
-
 		memcpy(req.air_time_ctrl.air_time_quantum_all.air_time_quantum,
-		       quantum, sizeof(quantum));
+		       dev->vow_quantum, sizeof(dev->vow_quantum));
 		break;
 	}
 	default:

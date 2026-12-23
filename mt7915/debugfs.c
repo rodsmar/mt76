@@ -220,6 +220,83 @@ static int mt7915_vow_atf_get(void *data, u64 *val)
 DEFINE_DEBUGFS_ATTRIBUTE(fops_vow_atf, mt7915_vow_atf_get, mt7915_vow_atf_set,
 			 "%lld\n");
 
+/* airtime quantum table (unit: 256us) shared by all stations: 8 levels */
+static ssize_t
+mt7915_vow_quantum_set(struct file *file, const char __user *user_buf,
+		       size_t count, loff_t *ppos)
+{
+	struct mt7915_dev *dev = file->private_data;
+	u8 q[VOW_DRR_QUANTUM_NUM];
+	char buf[64];
+	int i, ret;
+
+	if (count >= sizeof(buf))
+		return -EINVAL;
+
+	if (copy_from_user(buf, user_buf, count))
+		return -EFAULT;
+	buf[count] = '\0';
+
+	if (sscanf(buf, "%hhu %hhu %hhu %hhu %hhu %hhu %hhu %hhu",
+		   &q[0], &q[1], &q[2], &q[3], &q[4], &q[5], &q[6],
+		   &q[7]) != VOW_DRR_QUANTUM_NUM)
+		return -EINVAL;
+
+	for (i = 0; i < VOW_DRR_QUANTUM_NUM; i++) {
+		if (!q[i] || (i && q[i] < q[i - 1]))
+			return -EINVAL;
+	}
+
+	mutex_lock(&dev->mt76.mutex);
+	memcpy(dev->vow_quantum, q, sizeof(q));
+	ret = mt7915_mcu_set_vow_drr_ctrl(dev, NULL,
+					  VOW_DRR_CTRL_AIRTIME_QUANTUM_ALL, 0);
+	mutex_unlock(&dev->mt76.mutex);
+
+	return ret ? ret : count;
+}
+
+static ssize_t
+mt7915_vow_quantum_get(struct file *file, char __user *user_buf,
+		       size_t count, loff_t *ppos)
+{
+	struct mt7915_dev *dev = file->private_data;
+	char buf[64];
+	int len;
+
+	len = scnprintf(buf, sizeof(buf), "%u %u %u %u %u %u %u %u\n",
+			dev->vow_quantum[0], dev->vow_quantum[1],
+			dev->vow_quantum[2], dev->vow_quantum[3],
+			dev->vow_quantum[4], dev->vow_quantum[5],
+			dev->vow_quantum[6], dev->vow_quantum[7]);
+
+	return simple_read_from_buffer(user_buf, count, ppos, buf, len);
+}
+
+static const struct file_operations fops_vow_quantum = {
+	.write = mt7915_vow_quantum_set,
+	.read = mt7915_vow_quantum_get,
+	.open = simple_open,
+	.llseek = default_llseek,
+};
+
+#ifdef CONFIG_NET_MEDIATEK_SOC_WED
+/* counters of net_fill_forward_path() outcomes: zero everywhere means mac80211
+ * never asked, i.e. no flow offload rule or 802.3 encap offload is disabled.
+ */
+static int mt7915_wed_fwd_path_show(struct seq_file *s, void *data)
+{
+	struct mt7915_dev *dev = dev_get_drvdata(s->private);
+
+	seq_printf(s, "ok: %u\nwed_inactive: %u\nwcid_out_of_range: %u\n",
+		   atomic_read(&dev->wed_fwd[0]),
+		   atomic_read(&dev->wed_fwd[1]),
+		   atomic_read(&dev->wed_fwd[2]));
+
+	return 0;
+}
+#endif
+
 static int
 mt7915_radar_trigger(void *data, u64 val)
 {
@@ -1290,8 +1367,16 @@ int mt7915_init_debugfs(struct mt7915_phy *phy)
 	debugfs_create_devm_seqfile(dev->mt76.dev, "twt_stats", dir,
 				    mt7915_twt_stats);
 	debugfs_create_file("rf_regval", 0600, dir, dev, &fops_rf_regval);
-	if (!is_mt7915(&dev->mt76))
+	if (!is_mt7915(&dev->mt76)) {
 		debugfs_create_file("vow_atf", 0600, dir, dev, &fops_vow_atf);
+		debugfs_create_file("vow_quantum", 0600, dir, dev,
+				    &fops_vow_quantum);
+	}
+#ifdef CONFIG_NET_MEDIATEK_SOC_WED
+	if (mtk_wed_device_active(&dev->mt76.mmio.wed))
+		debugfs_create_devm_seqfile(dev->mt76.dev, "wed_fwd_path", dir,
+					    mt7915_wed_fwd_path_show);
+#endif
 
 	if (!dev->dbdc_support || phy->mt76->band_idx) {
 		debugfs_create_u32("dfs_hw_pattern", 0400, dir,

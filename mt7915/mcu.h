@@ -513,6 +513,20 @@ enum {
 enum {
 	MURU_SET_ARB_OP_MODE = 14,
 	MURU_SET_PLATFORM_TYPE = 25,
+	MURU_SET_DLUL_EN = 81,
+};
+
+/* MURU_SET_DLUL_EN: scope selector and per-BSS feature bits */
+enum {
+	MURU_SET_DLUL_BY_BAND,
+	MURU_SET_DLUL_BY_BSS,
+};
+
+enum {
+	MURU_CFG_DL_OFDMA_BIT,
+	MURU_CFG_UL_OFDMA_BIT,
+	MURU_CFG_DL_MIMO_BIT,
+	MURU_CFG_UL_MIMO_BIT,
 };
 
 enum {

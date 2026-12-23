@@ -667,7 +667,10 @@ mt7915_init_led_mux(struct mt7915_dev *dev)
 
 void mt7915_vow_init(struct mt7915_dev *dev)
 {
+	static const u8 quantum[VOW_DRR_QUANTUM_NUM] = VOW_DRR_QUANTUM_TABLE;
+
 	dev->vow_atf_en = true;
+	memcpy(dev->vow_quantum, quantum, sizeof(quantum));
 
 	mt7915_mcu_set_vow_drr_ctrl(dev, NULL, VOW_DRR_CTRL_AIRTIME_DEFICIT_BOUND, 0);
 	mt7915_mcu_set_vow_drr_ctrl(dev, NULL, VOW_DRR_CTRL_AIRTIME_QUANTUM_ALL, 0);
